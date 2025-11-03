@@ -1,0 +1,330 @@
+---
+title: "DESTINATION 1 Trial: Quality of Life Analysis"
+author: "DESTINATION 1 Study Group"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+# DESTINATION 1: Patient-Reported Quality of Life Outcomes
+
+**Purpose:** Analysis of patient-reported outcomes (IPSS, EPIC-26, IIEF-5) from the DESTINATION 1 federated trial evaluating MR-guided adaptive radiotherapy for localized prostate cancer.
+
+**Data Requirements:** Anonymized patient data files (not included in repository)
+
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+
+# Load required packages
+library(ggplot2)
+library(dplyr)
+library(readxl)
+library(tidyr)
+library(scales)
+
+# Set working directory (modify as needed)
+# setwd("~/DESTINATION1_Analysis")
+```
+
+## 1. Data Import
+
+```{r data_import}
+# Define file paths (user should modify these to match local directory structure)
+data_path <- "./data/"
+output_path <- "./outputs/"
+
+# Load institutional summary data
+# Note: Actual data files are not included due to patient confidentiality
+ipss_institutional_summary <- readRDS(file.path(data_path, "institutional_summary.rds"))
+
+# Preview data structure
+head(ipss_institutional_summary)
+```
+
+## 2. IPSS Analysis
+
+### 2.1 Prepare IPSS Data for Plotting
+
+```{r ipss_preparation}
+# Reshape data for IPSS Total Score
+ipss_plot_data <- ipss_institutional_summary %>%
+  filter(scoretype == "IPSS TOTAL SCORE") %>%
+  mutate(
+    TimePoint = case_when(
+      timepoint == "Baseline" ~ "BL",
+      timepoint == "LF" ~ "LF",
+      timepoint == "4WK" ~ "4 weeks",
+      timepoint == "12WK" ~ "12 weeks",
+      timepoint == "6MO" ~ "6 months",
+      TRUE ~ timepoint
+    ),
+    Institution = institution,
+    Median = median,
+    Q1 = lowerquartile,
+    Q3 = upperquartile,
+    N = n
+  ) %>%
+  select(TimePoint, Institution, Median, Q1, Q3, N)
+
+# Set factor levels for proper ordering
+ipss_plot_data$TimePoint <- factor(ipss_plot_data$TimePoint, 
+                                   levels = c("BL", "LF", "4 weeks", "12 weeks", "6 months"))
+
+# Define institutional colors
+institution_colors <- c("RMH" = "#d95f02", "SB" = "#7570b3", "NKI" = "#1b9e77")
+```
+
+### 2.2 Generate IPSS Visualization
+
+```{r ipss_plot, fig.width=10, fig.height=6}
+ipss_figure <- ggplot(ipss_plot_data, aes(x = TimePoint, y = Median, color = Institution, group = Institution)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 3) +
+  geom_errorbar(aes(ymin = Q1, ymax = Q3), width = 0.2, linewidth = 0.8) +
+  scale_color_manual(values = institution_colors) +
+  labs(
+    title = "IPSS Total Score by Institution and Timepoint",
+    x = "Time Point",
+    y = "IPSS Total Score (Median with IQR)",
+    color = "Institution"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    legend.position = "bottom",
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    panel.grid.minor = element_blank()
+  ) +
+  scale_y_continuous(breaks = seq(0, 20, 2), limits = c(0, 20))
+
+print(ipss_figure)
+
+# Save figure
+ggsave(file.path(output_path, "IPSS_by_institution.png"), 
+       ipss_figure, width = 10, height = 6, dpi = 300)
+```
+
+### 2.3 IPSS Storage Subscale Analysis
+
+```{r ipss_storage}
+ipss_storage_data <- ipss_institutional_summary %>%
+  filter(scoretype == "STORAGE") %>%
+  mutate(
+    TimePoint = case_when(
+      timepoint == "Baseline" ~ "BL",
+      timepoint == "LF" ~ "LF",
+      timepoint == "4WK" ~ "4 weeks",
+      timepoint == "12WK" ~ "12 weeks",
+      timepoint == "6MO" ~ "6 months",
+      TRUE ~ timepoint
+    ),
+    Institution = institution,
+    Median = median,
+    Q1 = lowerquartile,
+    Q3 = upperquartile
+  )
+
+ipss_storage_data$TimePoint <- factor(ipss_storage_data$TimePoint, 
+                                      levels = c("BL", "LF", "4 weeks", "12 weeks", "6 months"))
+
+# Plot storage symptoms
+storage_figure <- ggplot(ipss_storage_data, aes(x = TimePoint, y = Median, color = Institution, group = Institution)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 3) +
+  geom_errorbar(aes(ymin = Q1, ymax = Q3), width = 0.2, linewidth = 0.8) +
+  scale_color_manual(values = institution_colors) +
+  labs(
+    title = "IPSS Storage Subscale by Institution",
+    x = "Time Point",
+    y = "Storage Score (Median with IQR)",
+    color = "Institution"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    legend.position = "bottom",
+    plot.title = element_text(hjust = 0.5, face = "bold")
+  )
+
+print(storage_figure)
+```
+
+### 2.4 IPSS Voiding Subscale Analysis
+
+```{r ipss_voiding}
+ipss_voiding_data <- ipss_institutional_summary %>%
+  filter(scoretype == "VOIDING") %>%
+  mutate(
+    TimePoint = case_when(
+      timepoint == "Baseline" ~ "BL",
+      timepoint == "LF" ~ "LF",
+      timepoint == "4WK" ~ "4 weeks",
+      timepoint == "12WK" ~ "12 weeks",
+      timepoint == "6MO" ~ "6 months",
+      TRUE ~ timepoint
+    ),
+    Institution = institution,
+    Median = median,
+    Q1 = lowerquartile,
+    Q3 = upperquartile
+  )
+
+ipss_voiding_data$TimePoint <- factor(ipss_voiding_data$TimePoint, 
+                                     levels = c("BL", "LF", "4 weeks", "12 weeks", "6 months"))
+
+# Plot voiding symptoms
+voiding_figure <- ggplot(ipss_voiding_data, aes(x = TimePoint, y = Median, color = Institution, group = Institution)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 3) +
+  geom_errorbar(aes(ymin = Q1, ymax = Q3), width = 0.2, linewidth = 0.8) +
+  scale_color_manual(values = institution_colors) +
+  labs(
+    title = "IPSS Voiding Subscale by Institution",
+    x = "Time Point",
+    y = "Voiding Score (Median with IQR)",
+    color = "Institution"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    legend.position = "bottom",
+    plot.title = element_text(hjust = 0.5, face = "bold")
+  )
+
+print(voiding_figure)
+```
+
+## 3. EPIC-26 Analysis
+
+### 3.1 Urinary Domain
+
+```{r epic_urinary}
+# Load EPIC-26 data (user should provide appropriate data file)
+epic_data_path <- file.path(data_path, "epic26_summary.rds")
+
+if (file.exists(epic_data_path)) {
+  epic_institutional_summary <- readRDS(epic_data_path)
+  
+  epic_urinary_data <- epic_institutional_summary %>%
+    filter(domain == "Urinary") %>%
+    mutate(
+      TimePoint = factor(timepoint, 
+                        levels = c("Baseline", "LF", "4WK", "12WK", "6MO"))
+    )
+  
+  urinary_figure <- ggplot(epic_urinary_data, aes(x = TimePoint, y = median, color = institution, group = institution)) +
+    geom_line(linewidth = 1) +
+    geom_point(size = 3) +
+    geom_errorbar(aes(ymin = lowerquartile, ymax = upperquartile), width = 0.2) +
+    scale_color_manual(values = institution_colors) +
+    labs(
+      title = "EPIC-26 Urinary Domain",
+      x = "Time Point",
+      y = "Domain Score (Median with IQR)",
+      color = "Institution"
+    ) +
+    theme_minimal(base_size = 12) +
+    theme(legend.position = "bottom")
+  
+  print(urinary_figure)
+} else {
+  message("EPIC-26 data file not found. Please check file path.")
+}
+```
+
+### 3.2 Bowel Domain
+
+```{r epic_bowel}
+if (exists("epic_institutional_summary")) {
+  epic_bowel_data <- epic_institutional_summary %>%
+    filter(domain == "Bowel") %>%
+    mutate(
+      TimePoint = factor(timepoint, 
+                        levels = c("Baseline", "LF", "4WK", "12WK", "6MO"))
+    )
+  
+  bowel_figure <- ggplot(epic_bowel_data, aes(x = TimePoint, y = median, color = institution, group = institution)) +
+    geom_line(linewidth = 1) +
+    geom_point(size = 3) +
+    geom_errorbar(aes(ymin = lowerquartile, ymax = upperquartile), width = 0.2) +
+    scale_color_manual(values = institution_colors) +
+    labs(
+      title = "EPIC-26 Bowel Domain",
+      x = "Time Point",
+      y = "Domain Score (Median with IQR)",
+      color = "Institution"
+    ) +
+    theme_minimal(base_size = 12) +
+    theme(legend.position = "bottom")
+  
+  print(bowel_figure)
+}
+```
+
+### 3.3 Sexual Domain
+
+```{r epic_sexual}
+if (exists("epic_institutional_summary")) {
+  epic_sexual_data <- epic_institutional_summary %>%
+    filter(domain == "Sexual") %>%
+    mutate(
+      TimePoint = factor(timepoint, 
+                        levels = c("Baseline", "LF", "4WK", "12WK", "6MO"))
+    )
+  
+  sexual_figure <- ggplot(epic_sexual_data, aes(x = TimePoint, y = median, color = institution, group = institution)) +
+    geom_line(linewidth = 1) +
+    geom_point(size = 3) +
+    geom_errorbar(aes(ymin = lowerquartile, ymax = upperquartile), width = 0.2) +
+    scale_color_manual(values = institution_colors) +
+    labs(
+      title = "EPIC-26 Sexual Domain",
+      x = "Time Point",
+      y = "Domain Score (Median with IQR)",
+      color = "Institution"
+    ) +
+    theme_minimal(base_size = 12) +
+    theme(legend.position = "bottom")
+  
+  print(sexual_figure)
+}
+```
+
+## 4. IIEF-5 Analysis
+
+```{r iief_analysis}
+# Load IIEF-5 data
+iief_data_path <- file.path(data_path, "iief5_summary.rds")
+
+if (file.exists(iief_data_path)) {
+  iief_institutional_summary <- readRDS(iief_data_path)
+  
+  iief_figure <- ggplot(iief_institutional_summary, aes(x = timepoint, y = median, color = institution, group = institution)) +
+    geom_line(linewidth = 1) +
+    geom_point(size = 3) +
+    geom_errorbar(aes(ymin = lowerquartile, ymax = upperquartile), width = 0.2) +
+    scale_color_manual(values = institution_colors) +
+    labs(
+      title = "IIEF-5 Score by Institution",
+      x = "Time Point",
+      y = "IIEF-5 Score (Median with IQR)",
+      color = "Institution"
+    ) +
+    theme_minimal(base_size = 12) +
+    theme(legend.position = "bottom")
+  
+  print(iief_figure)
+} else {
+  message("IIEF-5 data file not found. Please check file path.")
+}
+```
+
+## 5. Session Information
+
+```{r session_info}
+sessionInfo()
+```
+
+---
+
+**Data Availability:** Patient-level data are not publicly available due to privacy regulations. Summary statistics and anonymized datasets may be available upon reasonable request to the corresponding author.
+
+**Code Repository:** This analysis script is available as supplementary material to the DESTINATION 1 acute toxicity manuscript.

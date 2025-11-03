@@ -1,0 +1,439 @@
+---
+title: "DESTINATION 1 Trial: Acute Toxicity Analysis"
+author: "DESTINATION 1 Study Group"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+# DESTINATION 1: Acute Adverse Events Analysis
+
+**Purpose:** Analysis of acute toxicity (CTCAE v5) from the DESTINATION 1 federated trial evaluating dose de-escalation with focal boost using MR-guided adaptive radiotherapy.
+
+**Study Sites:** Royal Marsden Hospital (RMH), Sunnybrook Health Sciences Centre (SB), Netherlands Cancer Institute (NKI)
+
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+
+# Load required packages
+library(tidyverse)
+library(readxl)
+library(flextable)
+library(officer)
+library(gtsummary)
+library(knitr)
+library(kableExtra)
+
+# Define paths (modify as needed for local environment)
+data_path <- "./data/"
+output_path <- "./outputs/"
+```
+
+## 1. Data Import and Preparation
+
+```{r data_import}
+# Import baseline characteristics
+# Note: Actual patient data files are not included in repository
+baseline_data <- read_excel(
+  file.path(data_path, "D1_Master_Data.xlsx"),
+  sheet = "Baseline characteristics"
+)
+
+# Import toxicity data
+toxicity_data <- read_excel(
+  file.path(data_path, "D1_Master_Data.xlsx"),
+  sheet = "Toxicity"
+)
+
+# Preview data structure
+str(baseline_data)
+str(toxicity_data)
+```
+
+### 1.1 Data Cleaning and Variable Creation
+
+```{r data_cleaning}
+# Clean baseline data
+baseline_clean <- baseline_data %>%
+  mutate(
+    Institution = factor(Institution, levels = c("RMH", "SB", "NKI")),
+    Age_Group = case_when(
+      Age < 65 ~ "<65",
+      Age >= 65 & Age < 75 ~ "65-74",
+      Age >= 75 ~ ">=75"
+    ),
+    Age_Group = factor(Age_Group, levels = c("<65", "65-74", ">=75")),
+    Risk_Category = factor(RiskCategory, 
+                          levels = c("Favourable Intermediate", 
+                                   "Unfavourable Intermediate", 
+                                   "High"))
+  )
+
+# Clean toxicity data
+toxicity_clean <- toxicity_data %>%
+  mutate(
+    Institution = factor(Institution, levels = c("RMH", "SB", "NKI")),
+    Timepoint = factor(Timepoint, 
+                      levels = c("Baseline", "LF", "4WK", "12WK")),
+    GU_Grade = as.integer(GU_Grade),
+    GI_Grade = as.integer(GI_Grade)
+  )
+```
+
+## 2. Baseline Characteristics
+
+### 2.1 Summary Statistics by Institution
+
+```{r baseline_table}
+baseline_summary <- baseline_clean %>%
+  select(Institution, Age, PSA, `Gleason Score`, Risk_Category, 
+         `T Stage`, `MRI Volume (cc)`, `GTV Volume (cc)`) %>%
+  tbl_summary(
+    by = Institution,
+    statistic = list(
+      all_continuous() ~ "{median} ({p25}, {p75})",
+      all_categorical() ~ "{n} ({p}%)"
+    ),
+    digits = all_continuous() ~ 1,
+    label = list(
+      Age ~ "Age (years)",
+      PSA ~ "PSA (ng/mL)",
+      `Gleason Score` ~ "Gleason Score",
+      Risk_Category ~ "Risk Category",
+      `T Stage` ~ "T Stage",
+      `MRI Volume (cc)` ~ "Prostate Volume (cc)",
+      `GTV Volume (cc)` ~ "GTV Volume (cc)"
+    )
+  ) %>%
+  add_overall() %>%
+  add_p() %>%
+  bold_labels() %>%
+  modify_header(label ~ "**Characteristic**") %>%
+  modify_caption("**Table 1. Baseline Patient and Disease Characteristics**")
+
+baseline_summary
+```
+
+### 2.2 Export Baseline Table
+
+```{r export_baseline}
+# Export as Word document
+baseline_flex <- baseline_summary %>%
+  as_flex_table() %>%
+  autofit() %>%
+  theme_booktabs()
+
+# Create Word document
+doc <- read_docx()
+doc <- body_add_flextable(doc, baseline_flex)
+print(doc, target = file.path(output_path, "Table1_Baseline_Characteristics.docx"))
+
+# Export as CSV for supplementary material
+baseline_summary_df <- baseline_clean %>%
+  group_by(Institution) %>%
+  summarise(
+    N = n(),
+    Age_median = median(Age, na.rm = TRUE),
+    Age_IQR = paste0(quantile(Age, 0.25, na.rm = TRUE), "-", 
+                     quantile(Age, 0.75, na.rm = TRUE)),
+    PSA_median = median(PSA, na.rm = TRUE),
+    PSA_IQR = paste0(quantile(PSA, 0.25, na.rm = TRUE), "-", 
+                    quantile(PSA, 0.75, na.rm = TRUE))
+  )
+
+write.csv(baseline_summary_df, 
+          file.path(output_path, "Baseline_Summary_Statistics.csv"),
+          row.names = FALSE)
+```
+
+## 3. Acute Toxicity Analysis
+
+### 3.1 Genitourinary (GU) Toxicity by Timepoint
+
+```{r gu_toxicity}
+# Calculate GU toxicity rates by timepoint and institution
+gu_summary <- toxicity_clean %>%
+  group_by(Timepoint, Institution) %>%
+  summarise(
+    N = n(),
+    Grade_0 = sum(GU_Grade == 0, na.rm = TRUE),
+    Grade_1 = sum(GU_Grade == 1, na.rm = TRUE),
+    Grade_2 = sum(GU_Grade == 2, na.rm = TRUE),
+    Grade_3plus = sum(GU_Grade >= 3, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    Pct_Grade_0 = round(100 * Grade_0 / N, 1),
+    Pct_Grade_1 = round(100 * Grade_1 / N, 1),
+    Pct_Grade_2 = round(100 * Grade_2 / N, 1),
+    Pct_Grade_3plus = round(100 * Grade_3plus / N, 1)
+  )
+
+# Create summary table
+gu_table <- gu_summary %>%
+  select(Timepoint, Institution, N, 
+         Grade_0, Pct_Grade_0,
+         Grade_1, Pct_Grade_1,
+         Grade_2, Pct_Grade_2,
+         Grade_3plus, Pct_Grade_3plus)
+
+kable(gu_table, 
+      caption = "Genitourinary Toxicity by Timepoint and Institution",
+      align = "c") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"))
+
+# Export
+write.csv(gu_table, 
+          file.path(output_path, "GU_Toxicity_Summary.csv"),
+          row.names = FALSE)
+```
+
+### 3.2 Gastrointestinal (GI) Toxicity by Timepoint
+
+```{r gi_toxicity}
+# Calculate GI toxicity rates by timepoint and institution
+gi_summary <- toxicity_clean %>%
+  group_by(Timepoint, Institution) %>%
+  summarise(
+    N = n(),
+    Grade_0 = sum(GI_Grade == 0, na.rm = TRUE),
+    Grade_1 = sum(GI_Grade == 1, na.rm = TRUE),
+    Grade_2 = sum(GI_Grade == 2, na.rm = TRUE),
+    Grade_3plus = sum(GI_Grade >= 3, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    Pct_Grade_0 = round(100 * Grade_0 / N, 1),
+    Pct_Grade_1 = round(100 * Grade_1 / N, 1),
+    Pct_Grade_2 = round(100 * Grade_2 / N, 1),
+    Pct_Grade_3plus = round(100 * Grade_3plus / N, 1)
+  )
+
+# Create summary table
+gi_table <- gi_summary %>%
+  select(Timepoint, Institution, N, 
+         Grade_0, Pct_Grade_0,
+         Grade_1, Pct_Grade_1,
+         Grade_2, Pct_Grade_2,
+         Grade_3plus, Pct_Grade_3plus)
+
+kable(gi_table, 
+      caption = "Gastrointestinal Toxicity by Timepoint and Institution",
+      align = "c") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"))
+
+# Export
+write.csv(gi_table, 
+          file.path(output_path, "GI_Toxicity_Summary.csv"),
+          row.names = FALSE)
+```
+
+### 3.3 Peak Toxicity Analysis
+
+```{r peak_toxicity}
+# Calculate peak toxicity for each patient (maximum grade across all timepoints)
+peak_toxicity <- toxicity_clean %>%
+  group_by(PatientID, Institution) %>%
+  summarise(
+    Peak_GU = max(GU_Grade, na.rm = TRUE),
+    Peak_GI = max(GI_Grade, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+# Summary of peak toxicity by institution
+peak_summary <- peak_toxicity %>%
+  group_by(Institution) %>%
+  summarise(
+    N = n(),
+    GU_Grade2plus = sum(Peak_GU >= 2, na.rm = TRUE),
+    GU_Grade2plus_Pct = round(100 * GU_Grade2plus / N, 1),
+    GI_Grade2plus = sum(Peak_GI >= 2, na.rm = TRUE),
+    GI_Grade2plus_Pct = round(100 * GI_Grade2plus / N, 1)
+  )
+
+kable(peak_summary,
+      caption = "Peak Acute Toxicity by Institution",
+      align = "c") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"))
+
+# Export
+write.csv(peak_summary,
+          file.path(output_path, "Peak_Toxicity_Summary.csv"),
+          row.names = FALSE)
+```
+
+### 3.4 Toxicity Visualization
+
+```{r toxicity_plots, fig.width=10, fig.height=6}
+# GU toxicity over time by institution
+gu_plot <- ggplot(gu_summary, aes(x = Timepoint, y = Pct_Grade_2, 
+                                   color = Institution, group = Institution)) +
+  geom_line(linewidth = 1.2) +
+  geom_point(size = 3) +
+  scale_color_manual(values = c("RMH" = "#d95f02", "SB" = "#7570b3", "NKI" = "#1b9e77")) +
+  labs(
+    title = "Grade 2+ Genitourinary Toxicity Over Time",
+    x = "Timepoint",
+    y = "Percentage of Patients (%)",
+    color = "Institution"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    legend.position = "bottom",
+    plot.title = element_text(hjust = 0.5, face = "bold")
+  ) +
+  scale_y_continuous(limits = c(0, 100), breaks = seq(0, 100, 20))
+
+print(gu_plot)
+
+# Save plot
+ggsave(file.path(output_path, "GU_Toxicity_Time_Course.png"),
+       gu_plot, width = 10, height = 6, dpi = 300)
+
+# GI toxicity over time
+gi_plot <- ggplot(gi_summary, aes(x = Timepoint, y = Pct_Grade_2, 
+                                   color = Institution, group = Institution)) +
+  geom_line(linewidth = 1.2) +
+  geom_point(size = 3) +
+  scale_color_manual(values = c("RMH" = "#d95f02", "SB" = "#7570b3", "NKI" = "#1b9e77")) +
+  labs(
+    title = "Grade 2+ Gastrointestinal Toxicity Over Time",
+    x = "Timepoint",
+    y = "Percentage of Patients (%)",
+    color = "Institution"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    legend.position = "bottom",
+    plot.title = element_text(hjust = 0.5, face = "bold")
+  ) +
+  scale_y_continuous(limits = c(0, 100), breaks = seq(0, 100, 20))
+
+print(gi_plot)
+
+# Save plot
+ggsave(file.path(output_path, "GI_Toxicity_Time_Course.png"),
+       gi_plot, width = 10, height = 6, dpi = 300)
+```
+
+## 4. Statistical Comparisons
+
+### 4.1 Comparison Across Institutions
+
+```{r institutional_comparison}
+# Chi-square test for peak toxicity rates across institutions
+peak_gu_test <- peak_toxicity %>%
+  mutate(GU_Binary = ifelse(Peak_GU >= 2, "Grade 2+", "Grade 0-1")) %>%
+  select(Institution, GU_Binary) %>%
+  table() %>%
+  chisq.test()
+
+peak_gi_test <- peak_toxicity %>%
+  mutate(GI_Binary = ifelse(Peak_GI >= 2, "Grade 2+", "Grade 0-1")) %>%
+  select(Institution, GI_Binary) %>%
+  table() %>%
+  chisq.test()
+
+# Display results
+cat("GU Toxicity Comparison Across Institutions:\n")
+print(peak_gu_test)
+
+cat("\nGI Toxicity Comparison Across Institutions:\n")
+print(peak_gi_test)
+```
+
+## 5. Supplementary Analyses
+
+### 5.1 Correlation with Baseline Variables
+
+```{r correlation_analysis}
+# Merge baseline and peak toxicity data
+merged_data <- baseline_clean %>%
+  left_join(peak_toxicity, by = c("PatientID", "Institution"))
+
+# Analyze association between age and peak GU toxicity
+age_gu_model <- glm(I(Peak_GU >= 2) ~ Age, 
+                    data = merged_data, 
+                    family = binomial())
+
+summary(age_gu_model)
+
+# Analyze association between prostate volume and peak GU toxicity
+volume_gu_model <- glm(I(Peak_GU >= 2) ~ `MRI Volume (cc)`, 
+                       data = merged_data, 
+                       family = binomial())
+
+summary(volume_gu_model)
+```
+
+### 5.2 Time to Resolution Analysis
+
+```{r time_to_resolution}
+# Identify patients with Grade 2+ toxicity and track resolution
+resolution_data <- toxicity_clean %>%
+  filter(GU_Grade >= 2) %>%
+  group_by(PatientID) %>%
+  summarise(
+    First_Grade2 = min(Timepoint[GU_Grade >= 2]),
+    Last_Grade2 = max(Timepoint[GU_Grade >= 2]),
+    .groups = "drop"
+  )
+
+# Summary statistics
+cat("Patients with Grade 2+ GU Toxicity:", nrow(resolution_data), "\n")
+cat("Resolution patterns:\n")
+table(resolution_data$Last_Grade2)
+```
+
+## 6. Export Summary Report
+
+```{r export_report}
+# Create comprehensive Word document with all tables
+doc_report <- read_docx()
+
+# Add title
+doc_report <- doc_report %>%
+  body_add_par("DESTINATION 1 Trial: Acute Toxicity Analysis Report", 
+               style = "heading 1")
+
+# Add baseline table
+doc_report <- doc_report %>%
+  body_add_par("Baseline Characteristics", style = "heading 2") %>%
+  body_add_flextable(baseline_flex)
+
+# Add GU toxicity table
+gu_flex <- flextable(gu_table) %>%
+  autofit() %>%
+  theme_booktabs()
+
+doc_report <- doc_report %>%
+  body_add_par("Genitourinary Toxicity", style = "heading 2") %>%
+  body_add_flextable(gu_flex)
+
+# Add GI toxicity table
+gi_flex <- flextable(gi_table) %>%
+  autofit() %>%
+  theme_booktabs()
+
+doc_report <- doc_report %>%
+  body_add_par("Gastrointestinal Toxicity", style = "heading 2") %>%
+  body_add_flextable(gi_flex)
+
+# Save report
+print(doc_report, target = file.path(output_path, "D1_Acute_Toxicity_Report.docx"))
+
+cat("\nAnalysis complete. All outputs saved to:", output_path)
+```
+
+## 7. Session Information
+
+```{r session_info}
+sessionInfo()
+```
+
+---
+
+**Data Availability:** Anonymized individual patient data may be available upon reasonable request and approval from all participating institutions' ethics committees.
+
+**Acknowledgments:** This analysis was conducted as part of the DESTINATION 1 federated trial, a collaboration between Royal Marsden Hospital, Sunnybrook Health Sciences Centre, and Netherlands Cancer Institute.

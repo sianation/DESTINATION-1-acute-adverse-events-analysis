@@ -1,0 +1,457 @@
+---
+title: "DESTINATION 1 Trial: Cumulative Toxicity Analysis"
+author: "DESTINATION 1 Study Group"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+# DESTINATION 1: Cumulative Incidence of Acute Toxicity
+
+**Purpose:** Competing risk analysis of cumulative incidence for acute genitourinary and gastrointestinal toxicity in the DESTINATION 1 trial.
+
+**Statistical Approach:** Fine-Gray competing risk regression accounting for multiple toxicity events.
+
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+
+# Load required packages
+library(tidyverse)
+library(survival)
+library(survminer)
+library(tidycmprsk)
+library(ggsurvfit)
+library(readxl)
+library(scales)
+library(gtsummary)
+library(flextable)
+library(officer)
+
+# Set paths
+data_path <- "./data/"
+output_path <- "./outputs/"
+```
+
+## 1. Data Import and Preparation
+
+```{r data_import}
+# Load cumulative toxicity dataset
+# Note: Actual patient data not included in repository
+cumulative_data <- read_excel(
+  file.path(data_path, "D1_Cumulative_Toxicity.xlsx"),
+  sheet = "Cumulative_Events"
+)
+
+# Preview data structure
+str(cumulative_data)
+head(cumulative_data)
+```
+
+### 1.1 Data Transformation for Survival Analysis
+
+```{r data_transformation}
+# Prepare data for competing risk analysis
+survival_data <- cumulative_data %>%
+  mutate(
+    # Convert institution to factor
+    Institution = factor(Institution, levels = c("RMH", "SB", "NKI")),
+    
+    # Create binary toxicity indicators
+    GU_Event = case_when(
+      GU_Grade >= 2 ~ 1,
+      is.na(GU_Grade) ~ 0,
+      TRUE ~ 0
+    ),
+    
+    GI_Event = case_when(
+      GI_Grade >= 2 ~ 1,
+      is.na(GI_Grade) ~ 0,
+      TRUE ~ 0
+    ),
+    
+    # Time to event (in weeks from start of treatment)
+    Time_to_GU_Event = ifelse(GU_Event == 1, Time_to_Event_Weeks, Followup_Weeks),
+    Time_to_GI_Event = ifelse(GI_Event == 1, Time_to_Event_Weeks, Followup_Weeks),
+    
+    # Ensure positive time values
+    Time_to_GU_Event = pmax(Time_to_GU_Event, 0.1),
+    Time_to_GI_Event = pmax(Time_to_GI_Event, 0.1)
+  )
+
+# Summary of events
+cat("Summary of Toxicity Events:\n")
+cat("GU Grade 2+ Events:", sum(survival_data$GU_Event), "/", nrow(survival_data), "\n")
+cat("GI Grade 2+ Events:", sum(survival_data$GI_Event), "/", nrow(survival_data), "\n")
+```
+
+## 2. Genitourinary (GU) Cumulative Incidence Analysis
+
+### 2.1 Overall GU Cumulative Incidence
+
+```{r gu_cumulative_incidence}
+# Create survival object for GU toxicity
+surv_gu <- Surv(time = survival_data$Time_to_GU_Event, 
+                event = survival_data$GU_Event)
+
+# Fit Kaplan-Meier curve
+fit_gu <- survfit(surv_gu ~ 1, data = survival_data)
+
+# Calculate cumulative incidence at key timepoints
+gu_ci_summary <- summary(fit_gu, times = c(0, 2, 4, 8, 12))
+
+# Display cumulative incidence
+gu_ci_table <- data.frame(
+  Time_Weeks = gu_ci_summary$time,
+  N_at_Risk = gu_ci_summary$n.risk,
+  N_Events = gu_ci_summary$n.event,
+  Cumulative_Incidence = round((1 - gu_ci_summary$surv) * 100, 1),
+  CI_Lower = round((1 - gu_ci_summary$upper) * 100, 1),
+  CI_Upper = round((1 - gu_ci_summary$lower) * 100, 1)
+)
+
+kable(gu_ci_table,
+      caption = "Cumulative Incidence of Grade 2+ GU Toxicity",
+      col.names = c("Time (Weeks)", "At Risk", "Events", 
+                   "Cumulative Incidence (%)", "95% CI Lower", "95% CI Upper"))
+```
+
+### 2.2 GU Cumulative Incidence by Institution
+
+```{r gu_by_institution}
+# Fit stratified survival curves
+fit_gu_inst <- survfit(surv_gu ~ Institution, data = survival_data)
+
+# Create survival plot
+gu_surv_plot <- ggsurvplot(
+  fit_gu_inst,
+  data = survival_data,
+  conf.int = TRUE,
+  pval = TRUE,
+  risk.table = TRUE,
+  risk.table.height = 0.25,
+  palette = c("RMH" = "#d95f02", "SB" = "#7570b3", "NKI" = "#1b9e77"),
+  fun = "event",  # Plot cumulative incidence rather than survival
+  title = "Cumulative Incidence of Grade 2+ GU Toxicity by Institution",
+  xlab = "Time Since Start of Treatment (Weeks)",
+  ylab = "Cumulative Incidence (%)",
+  legend.title = "Institution",
+  legend.labs = c("RMH", "SB", "NKI"),
+  ggtheme = theme_minimal()
+)
+
+print(gu_surv_plot)
+
+# Save plot
+ggsave(file.path(output_path, "GU_Cumulative_Incidence_by_Institution.png"),
+       plot = gu_surv_plot$plot,
+       width = 10, height = 8, dpi = 300)
+```
+
+### 2.3 Log-Rank Test for GU Toxicity
+
+```{r gu_logrank}
+# Perform log-rank test
+gu_logrank <- survdiff(surv_gu ~ Institution, data = survival_data)
+
+cat("Log-Rank Test for GU Toxicity Across Institutions:\n")
+print(gu_logrank)
+
+# Extract p-value
+gu_pval <- 1 - pchisq(gu_logrank$chisq, length(gu_logrank$n) - 1)
+cat("\nP-value:", round(gu_pval, 4), "\n")
+```
+
+## 3. Gastrointestinal (GI) Cumulative Incidence Analysis
+
+### 3.1 Overall GI Cumulative Incidence
+
+```{r gi_cumulative_incidence}
+# Create survival object for GI toxicity
+surv_gi <- Surv(time = survival_data$Time_to_GI_Event, 
+                event = survival_data$GI_Event)
+
+# Fit Kaplan-Meier curve
+fit_gi <- survfit(surv_gi ~ 1, data = survival_data)
+
+# Calculate cumulative incidence at key timepoints
+gi_ci_summary <- summary(fit_gi, times = c(0, 2, 4, 8, 12))
+
+# Display cumulative incidence
+gi_ci_table <- data.frame(
+  Time_Weeks = gi_ci_summary$time,
+  N_at_Risk = gi_ci_summary$n.risk,
+  N_Events = gi_ci_summary$n.event,
+  Cumulative_Incidence = round((1 - gi_ci_summary$surv) * 100, 1),
+  CI_Lower = round((1 - gi_ci_summary$upper) * 100, 1),
+  CI_Upper = round((1 - gi_ci_summary$lower) * 100, 1)
+)
+
+kable(gi_ci_table,
+      caption = "Cumulative Incidence of Grade 2+ GI Toxicity",
+      col.names = c("Time (Weeks)", "At Risk", "Events", 
+                   "Cumulative Incidence (%)", "95% CI Lower", "95% CI Upper"))
+```
+
+### 3.2 GI Cumulative Incidence by Institution
+
+```{r gi_by_institution}
+# Fit stratified survival curves
+fit_gi_inst <- survfit(surv_gi ~ Institution, data = survival_data)
+
+# Create survival plot
+gi_surv_plot <- ggsurvplot(
+  fit_gi_inst,
+  data = survival_data,
+  conf.int = TRUE,
+  pval = TRUE,
+  risk.table = TRUE,
+  risk.table.height = 0.25,
+  palette = c("RMH" = "#d95f02", "SB" = "#7570b3", "NKI" = "#1b9e77"),
+  fun = "event",
+  title = "Cumulative Incidence of Grade 2+ GI Toxicity by Institution",
+  xlab = "Time Since Start of Treatment (Weeks)",
+  ylab = "Cumulative Incidence (%)",
+  legend.title = "Institution",
+  legend.labs = c("RMH", "SB", "NKI"),
+  ggtheme = theme_minimal()
+)
+
+print(gi_surv_plot)
+
+# Save plot
+ggsave(file.path(output_path, "GI_Cumulative_Incidence_by_Institution.png"),
+       plot = gi_surv_plot$plot,
+       width = 10, height = 8, dpi = 300)
+```
+
+### 3.3 Log-Rank Test for GI Toxicity
+
+```{r gi_logrank}
+# Perform log-rank test
+gi_logrank <- survdiff(surv_gi ~ Institution, data = survival_data)
+
+cat("Log-Rank Test for GI Toxicity Across Institutions:\n")
+print(gi_logrank)
+
+# Extract p-value
+gi_pval <- 1 - pchisq(gi_logrank$chisq, length(gi_logrank$n) - 1)
+cat("\nP-value:", round(gi_pval, 4), "\n")
+```
+
+## 4. Combined Toxicity Analysis
+
+### 4.1 Any Grade 2+ Toxicity (GU or GI)
+
+```{r combined_toxicity}
+# Create combined event indicator
+survival_data <- survival_data %>%
+  mutate(
+    Any_Event = pmax(GU_Event, GI_Event),
+    Time_to_Any_Event = pmin(Time_to_GU_Event, Time_to_GI_Event)
+  )
+
+# Survival object for any toxicity
+surv_any <- Surv(time = survival_data$Time_to_Any_Event, 
+                 event = survival_data$Any_Event)
+
+# Fit Kaplan-Meier curve
+fit_any <- survfit(surv_any ~ Institution, data = survival_data)
+
+# Plot
+any_surv_plot <- ggsurvplot(
+  fit_any,
+  data = survival_data,
+  conf.int = TRUE,
+  pval = TRUE,
+  risk.table = TRUE,
+  risk.table.height = 0.25,
+  palette = c("RMH" = "#d95f02", "SB" = "#7570b3", "NKI" = "#1b9e77"),
+  fun = "event",
+  title = "Cumulative Incidence of Any Grade 2+ Toxicity by Institution",
+  xlab = "Time Since Start of Treatment (Weeks)",
+  ylab = "Cumulative Incidence (%)",
+  legend.title = "Institution",
+  ggtheme = theme_minimal()
+)
+
+print(any_surv_plot)
+
+# Calculate cumulative incidence at 12 weeks
+any_ci_12wk <- summary(fit_any, times = 12)
+cat("\nCumulative Incidence of Any Grade 2+ Toxicity at 12 Weeks:\n")
+print(data.frame(
+  Institution = c("RMH", "SB", "NKI"),
+  CI_12wk = round((1 - any_ci_12wk$surv) * 100, 1)
+))
+```
+
+## 5. Cox Proportional Hazards Models
+
+### 5.1 GU Toxicity Multivariable Model
+
+```{r cox_gu}
+# Merge with baseline data for covariates
+survival_full <- survival_data %>%
+  left_join(
+    select(baseline_data, PatientID, Age, PSA, `MRI Volume (cc)`, RiskCategory),
+    by = "PatientID"
+  )
+
+# Fit Cox model for GU toxicity
+cox_gu <- coxph(surv_gu ~ Institution + Age + `MRI Volume (cc)` + RiskCategory, 
+                data = survival_full)
+
+# Display results
+summary(cox_gu)
+
+# Create publication-ready table
+cox_gu_table <- tbl_regression(cox_gu, exponentiate = TRUE) %>%
+  bold_p() %>%
+  add_global_p()
+
+cox_gu_table
+```
+
+### 5.2 GI Toxicity Multivariable Model
+
+```{r cox_gi}
+# Fit Cox model for GI toxicity
+cox_gi <- coxph(surv_gi ~ Institution + Age + `MRI Volume (cc)` + RiskCategory, 
+                data = survival_full)
+
+# Display results
+summary(cox_gi)
+
+# Create publication-ready table
+cox_gi_table <- tbl_regression(cox_gi, exponentiate = TRUE) %>%
+  bold_p() %>%
+  add_global_p()
+
+cox_gi_table
+```
+
+## 6. Sensitivity Analyses
+
+### 6.1 Time-Dependent Analysis
+
+```{r time_dependent}
+# Test proportional hazards assumption
+ph_test_gu <- cox.zph(cox_gu)
+ph_test_gi <- cox.zph(cox_gi)
+
+cat("Proportional Hazards Test for GU Model:\n")
+print(ph_test_gu)
+
+cat("\nProportional Hazards Test for GI Model:\n")
+print(ph_test_gi)
+
+# Plot Schoenfeld residuals if needed
+if (any(ph_test_gu$table[, "p"] < 0.05)) {
+  plot(ph_test_gu)
+  title("Schoenfeld Residuals - GU Toxicity Model")
+}
+```
+
+### 6.2 Subgroup Analysis by Risk Category
+
+```{r subgroup_risk}
+# GU toxicity by risk category
+fit_gu_risk <- survfit(surv_gu ~ RiskCategory, data = survival_full)
+
+gu_risk_plot <- ggsurvplot(
+  fit_gu_risk,
+  data = survival_full,
+  conf.int = TRUE,
+  pval = TRUE,
+  fun = "event",
+  title = "GU Toxicity by Risk Category",
+  xlab = "Weeks",
+  ylab = "Cumulative Incidence (%)",
+  ggtheme = theme_minimal()
+)
+
+print(gu_risk_plot)
+```
+
+## 7. Export Results
+
+### 7.1 Create Summary Tables
+
+```{r export_summary}
+# Cumulative incidence summary at 12 weeks
+ci_summary_12wk <- data.frame(
+  Toxicity_Type = c("GU Grade 2+", "GI Grade 2+", "Any Grade 2+"),
+  Overall_CI = c(
+    round((1 - summary(fit_gu, times = 12)$surv) * 100, 1),
+    round((1 - summary(fit_gi, times = 12)$surv) * 100, 1),
+    round((1 - summary(fit_any, times = 12)$surv) * 100, 1)
+  ),
+  CI_95_Lower = c(
+    round((1 - summary(fit_gu, times = 12)$upper) * 100, 1),
+    round((1 - summary(fit_gi, times = 12)$upper) * 100, 1),
+    round((1 - summary(fit_any, times = 12)$upper) * 100, 1)
+  ),
+  CI_95_Upper = c(
+    round((1 - summary(fit_gu, times = 12)$lower) * 100, 1),
+    round((1 - summary(fit_gi, times = 12)$lower) * 100, 1),
+    round((1 - summary(fit_any, times = 12)$lower) * 100, 1)
+  )
+)
+
+kable(ci_summary_12wk,
+      caption = "12-Week Cumulative Incidence Summary",
+      col.names = c("Toxicity Type", "Overall CI (%)", "95% CI Lower", "95% CI Upper"))
+
+# Export to CSV
+write.csv(ci_summary_12wk,
+          file.path(output_path, "Cumulative_Incidence_12Week_Summary.csv"),
+          row.names = FALSE)
+```
+
+### 7.2 Create Comprehensive Report
+
+```{r export_report}
+# Create Word document
+doc <- read_docx()
+
+# Add title
+doc <- doc %>%
+  body_add_par("DESTINATION 1: Cumulative Toxicity Analysis", 
+               style = "heading 1")
+
+# Add cumulative incidence table
+ci_flex <- flextable(ci_summary_12wk) %>%
+  autofit() %>%
+  theme_booktabs()
+
+doc <- doc %>%
+  body_add_par("12-Week Cumulative Incidence", style = "heading 2") %>%
+  body_add_flextable(ci_flex)
+
+# Add Cox model results
+doc <- doc %>%
+  body_add_par("Multivariable Cox Regression - GU Toxicity", style = "heading 2") %>%
+  body_add_flextable(as_flex_table(cox_gu_table))
+
+doc <- doc %>%
+  body_add_par("Multivariable Cox Regression - GI Toxicity", style = "heading 2") %>%
+  body_add_flextable(as_flex_table(cox_gi_table))
+
+# Save report
+print(doc, target = file.path(output_path, "D1_Cumulative_Toxicity_Report.docx"))
+
+cat("\nAnalysis complete. All outputs saved to:", output_path)
+```
+
+## 8. Session Information
+
+```{r session_info}
+sessionInfo()
+```
+
+---
+
+**Statistical Note:** Cumulative incidence curves are displayed using the Kaplan-Meier method with event function (1 - survival). For competing risk scenarios, alternative methods such as Fine-Gray subdistribution hazards may be more appropriate.
+
+**Data Availability:** Anonymized time-to-event data may be available upon reasonable request to the corresponding author, subject to institutional data sharing agreements.
